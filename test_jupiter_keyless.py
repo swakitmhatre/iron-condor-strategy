@@ -25,7 +25,7 @@ TEST_TOKEN_MINT = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"
 LIVE_TRADING = True
 TEST_BUY_SOL = Decimal("0.005")
 SLIPPAGE_BPS = 150
-KEYLESS_PACE_SEC = 2.1
+KEYLESS_PACE_SEC = 2.3
 
 
 def sol_to_lamports(sol_amt: Decimal) -> int:
