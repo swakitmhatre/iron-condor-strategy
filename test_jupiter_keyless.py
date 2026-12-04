@@ -22,7 +22,7 @@ TEST_TOKEN_SYMBOL = "BONK"
 TEST_TOKEN_MINT = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"
 
 # Start False to check logic, then set True with a small TEST_BUY_SOL amount
-LIVE_TRADING = False
+LIVE_TRADING = True
 TEST_BUY_SOL = Decimal("0.005")
 SLIPPAGE_BPS = 150
 KEYLESS_PACE_SEC = 2.1
