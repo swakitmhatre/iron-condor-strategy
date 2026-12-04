@@ -147,8 +147,11 @@ class JupiterTrader:
         if self.live:
             if not HAS_SOLDERS:
                 raise RuntimeError("Install 'solders' (`pip install solders`) for live Jupiter signing.")
-            if not self.api_key or not self.priv_key:
-                raise RuntimeError("Set JUPITER_API_KEY and SOLANA_PRIVATE_KEY when LIVE_TRADING=True.")
+            #if not self.api_key or not self.priv_key:
+            #    raise RuntimeError("Set JUPITER_API_KEY and SOLANA_PRIVATE_KEY when LIVE_TRADING=True.")
+            if not self.priv_key:
+                raise RuntimeError("Set SOLANA_PRIVATE_KEY when LIVE_TRADING=True.")
+
             self.keypair = Keypair.from_base58_string(self.priv_key)
 
     @property
@@ -217,6 +220,7 @@ class JupiterTrader:
                     "prioritizationFeeLamports": int(PRIORITIZATION_FEE_LAMPORTS),
                     "prioritizationType": PRIORITIZATION_TYPE,
                 }
+                time.sleep(2.2)
                 order_resp = requests.get(
                     JUPITER_ORDER_URL,
                     headers=self._headers(),
@@ -238,7 +242,7 @@ class JupiterTrader:
                 exec_body: Dict[str, Any] = {"signedTransaction": signed_b64}
                 if request_id:
                     exec_body["requestId"] = request_id
-
+                time.sleep(2.2)
                 exec_resp = requests.post(
                     JUPITER_EXECUTE_URL,
                     headers=self._headers(),
@@ -662,7 +666,8 @@ def main() -> None:
                 continue
 
             latest_prices[p_addr] = d(df["close"].iloc[-1])
-            start_idx = max(10, 20)
+            #start_idx = max(10, 20)
+            start_idx = max(10, 20 if len(df) >= 20 else 2)
 
             for i in range(start_idx, len(df)):
                 prev_prev = df.iloc[i - 2]
