@@ -35,11 +35,14 @@ MAX_ACTIVE_COINS = 2                     # Up to 2 coins (50% each); remaining c
 MAX_CAPITAL_PCT_PER_COIN = Decimal("0.50")
 FEE_RESERVE_SOL = Decimal("0.02")        # Reserve SOL for rent/tx fees
 PAPER_TOTAL_CAPITAL_SOL = Decimal("1.00")
-SLIPPAGE_BPS = 150                       # 1.50%
+SLIPPAGE_BPS = int(os.getenv("SLIPPAGE_BPS", "500"))  # 5.00% default for volatile meme coins
+MAX_PRICE_IMPACT_PCT = Decimal(os.getenv("MAX_PRICE_IMPACT_PCT", "15.0"))
 PRIORITIZATION_FEE_LAMPORTS = 200_000    # Low controlled cap (0.0002 SOL)
 PRIORITIZATION_TYPE = "maxCap"           # "maxCap" or "exactFee"
 ORDER_MAX_RETRIES = 3
 ORDER_RETRY_DELAY_SEC = 2.5
+CONFIRM_TIMEOUT_SEC = 20.0
+ALLOW_RELAXED_FILTERS = os.getenv("ALLOW_RELAXED_FILTERS", "0") == "1"
 
 MIN_CANDLES_FOR_INDICATORS = 35
 REQUEST_DELAY = 1.1
@@ -136,22 +139,50 @@ def save_bot_state(
     os.replace(tmp, state_path)
 
 
+def confirm_signature(sig: str, timeout_sec: float = CONFIRM_TIMEOUT_SEC) -> Dict[str, Any]:
+    if not sig or sig in ("PAPER_TX", "SUBMITTED_TX"):
+        return {"confirmed": False, "err": None, "status": "UNVERIFIED"}
+
+    deadline = time.monotonic() + timeout_sec
+    while time.monotonic() < deadline:
+        resp = requests.post(
+            SOLANA_RPC_URL,
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "getSignatureStatuses",
+                "params": [[sig], {"searchTransactionHistory": True}],
+            },
+            timeout=15,
+        )
+        resp.raise_for_status()
+        statuses = ((resp.json().get("result") or {}).get("value")) or []
+        st = statuses[0] if statuses else None
+        if st is not None:
+            err = st.get("err")
+            conf_status = st.get("confirmationStatus") or "processed"
+            if err is not None:
+                return {"confirmed": False, "err": err, "status": "ONCHAIN_ERR"}
+            if conf_status in ("confirmed", "finalized"):
+                return {"confirmed": True, "err": None, "status": conf_status}
+        time.sleep(1.5)
+
+    return {"confirmed": False, "err": None, "status": "TIMEOUT"}
+
+
 class JupiterTrader:
     def __init__(self) -> None:
         self.live = LIVE_TRADING
-        self.api_key = os.getenv("JUPITER_API_KEY", "")
-        self.priv_key = os.getenv("SOLANA_PRIVATE_KEY", "")
+        self.api_key = os.getenv("JUPITER_API_KEY", "").strip()
+        self.priv_key = os.getenv("SOLANA_PRIVATE_KEY", "").strip()
         self.keypair: Optional[Keypair] = None
         self.paper_balance_sol = PAPER_TOTAL_CAPITAL_SOL
 
         if self.live:
             if not HAS_SOLDERS:
                 raise RuntimeError("Install 'solders' (`pip install solders`) for live Jupiter signing.")
-            #if not self.api_key or not self.priv_key:
-            #    raise RuntimeError("Set JUPITER_API_KEY and SOLANA_PRIVATE_KEY when LIVE_TRADING=True.")
             if not self.priv_key:
                 raise RuntimeError("Set SOLANA_PRIVATE_KEY when LIVE_TRADING=True.")
-
             self.keypair = Keypair.from_base58_string(self.priv_key)
 
     @property
@@ -230,6 +261,13 @@ class JupiterTrader:
                 order_resp.raise_for_status()
                 order_data = order_resp.json()
 
+                impact_raw = order_data.get("priceImpactPct") or order_data.get("priceImpact")
+                if impact_raw is not None:
+                    impact_val = abs(d(impact_raw))
+                    impact_pct = impact_val * Decimal("100") if impact_val <= Decimal("1") else impact_val
+                    if impact_pct > MAX_PRICE_IMPACT_PCT:
+                        raise RuntimeError(f"Price impact {impact_pct:.2f}% > max {MAX_PRICE_IMPACT_PCT:.2f}%")
+
                 raw_tx_b64 = order_data.get("transaction")
                 request_id = order_data.get("requestId")
                 if not raw_tx_b64:
@@ -251,11 +289,18 @@ class JupiterTrader:
                 )
                 exec_resp.raise_for_status()
                 exec_data = exec_resp.json()
+                tx_sig = exec_data.get("signature") or exec_data.get("txid") or "SUBMITTED_TX"
+
+                conf = confirm_signature(tx_sig)
+                if conf.get("err") is not None:
+                    raise RuntimeError(f"On-chain error on {tx_sig}: {conf['err']}")
+
                 return {
                     "status": exec_data.get("status", "SUBMITTED"),
-                    "tx_sig": exec_data.get("signature") or exec_data.get("txid") or "SUBMITTED_TX",
-                    "out_amount_raw": int(order_data.get("outAmount") or 0),
-                    "in_amount_raw": int(order_data.get("inAmount") or amount_raw),
+                    "tx_sig": tx_sig,
+                    "out_amount_raw": int(exec_data.get("outputAmountResult") or order_data.get("outAmount") or 0),
+                    "in_amount_raw": int(exec_data.get("inputAmountResult") or order_data.get("inAmount") or amount_raw),
+                    "confirm": conf,
                 }
             except Exception as exc:
                 last_err = exc
@@ -491,7 +536,7 @@ def update_ohlcv_incremental(
 
 def calculate_indicators(df: pd.DataFrame, current_market_cap: Optional[float] = None) -> Optional[pd.DataFrame]:
     """
-    Point 10: If filtered coin has fewer than 35 candles, skip indicator calculation
+    If filtered coin has fewer than 35 candles, skip indicator calculation
     and return None so the trade is left alone cleanly.
     """
     if df is None or df.empty or len(df) < MIN_CANDLES_FOR_INDICATORS:
@@ -621,14 +666,17 @@ def main() -> None:
     candidate_pools: List[Dict[str, Any]] = []
     filtered_pools: List[Dict[str, Any]] = []
     ohlcv_cache: Dict[str, pd.DataFrame] = {}
+    last_evaluated_ts: Dict[str, int] = {}
     last_pool_fetch = 0.0
 
     while True:
         now_ts = time.time()
         if not candidate_pools or (now_ts - last_pool_fetch) >= POOL_FETCH_INTERVAL:
-            candidate_pools = fetch_candidate_pools()
+            fetched = fetch_candidate_pools()
+            if fetched:
+                candidate_pools = fetched
             filtered_pools = filter_pools(candidate_pools, relax_filters=False)
-            if not filtered_pools:
+            if not filtered_pools and ALLOW_RELAXED_FILTERS:
                 filtered_pools = filter_pools(candidate_pools, relax_filters=True)
             last_pool_fetch = now_ts
 
@@ -656,7 +704,6 @@ def main() -> None:
             df_raw = update_ohlcv_incremental(p_addr, tf, agg, ohlcv_cache.get(cache_key))
             ohlcv_cache[cache_key] = df_raw
 
-            # Point 10: leave trade alone if fewer than 35 candles
             if len(df_raw) < MIN_CANDLES_FOR_INDICATORS:
                 print(f"[!] Skipping {pool_name}: only {len(df_raw)} candles (< {MIN_CANDLES_FOR_INDICATORS}). Trade left untouched.")
                 continue
@@ -666,51 +713,53 @@ def main() -> None:
                 continue
 
             latest_prices[p_addr] = d(df["close"].iloc[-1])
-            #start_idx = max(10, 20)
-            start_idx = max(10, 20 if len(df) >= 20 else 2)
 
-            for i in range(start_idx, len(df)):
-                prev_prev = df.iloc[i - 2]
-                prev = df.iloc[i - 1]
-                curr = df.iloc[i]
+            # Evaluate latest closed candle (iloc[-2]) when available to avoid intrabar whipsaws
+            eval_idx = (len(df) - 2) if len(df) >= 3 else (len(df) - 1)
+            prev_idx = max(0, eval_idx - 1)
+            prev_prev_idx = max(0, eval_idx - 2)
+
+            curr = df.iloc[eval_idx]
+            prev = df.iloc[prev_idx]
+            prev_prev = df.iloc[prev_prev_idx]
+            bar_ts = int(curr["ts_epoch"])
+
+            if last_evaluated_ts.get(cache_key) != bar_ts:
+                last_evaluated_ts[cache_key] = bar_ts
 
                 is_pos = check_positive_crossover(curr, prev)
                 is_neg = check_negative_crossover(curr, [prev_prev.to_dict(), prev.to_dict()])
-
                 px = d(curr["close"])
                 ts_ist = convert_to_ist(curr["timestamp"])
 
-                if p_addr not in open_positions and is_pos:
+                if p_addr not in open_positions and is_pos and token_addr:
                     alloc_sol = trader.calc_allocatable_sol(open_positions)
-                    if alloc_sol <= Decimal("0"):
-                        # Max 2 coins (50% each) reached or no spendable SOL left (stays idle)
-                        continue
-                    try:
-                        order_res = trader.buy_entry(
-                            token_mint=token_addr,
-                            alloc_sol=alloc_sol,
-                            entry_price_usd=px,
-                        )
-                    except Exception as exc:
-                        print(f"[!] BUY_ENTRY failed for {pool_name}: {exc}")
-                        continue
-
-                    open_positions[p_addr] = {
-                        "Pool Name": pool_name,
-                        "Pool Address": p_addr,
-                        "Token Address": token_addr,
-                        "Age Hours": age,
-                        "Entry (IST)": ts_ist,
-                        "Entry Price": str(px),
-                        "Allocated SOL": str(alloc_sol),
-                        "Tokens Raw": int(order_res.get("tokens_raw") or 1),
-                        "Entry Tx": order_res.get("tx_sig", ""),
-                    }
-                    save_bot_state(open_positions, closed_trades)
-                    print(f"[BUY_ENTRY] {pool_name} | Alloc: {alloc_sol} SOL @ {px} | Tx: {open_positions[p_addr]['Entry Tx']}")
+                    if alloc_sol > Decimal("0"):
+                        try:
+                            order_res = trader.buy_entry(
+                                token_mint=token_addr,
+                                alloc_sol=alloc_sol,
+                                entry_price_usd=px,
+                            )
+                            open_positions[p_addr] = {
+                                "Pool Name": pool_name,
+                                "Pool Address": p_addr,
+                                "Token Address": token_addr,
+                                "Age Hours": age,
+                                "Entry (IST)": ts_ist,
+                                "Entry Price": str(px),
+                                "Allocated SOL": str(alloc_sol),
+                                "Tokens Raw": int(order_res.get("tokens_raw") or 1),
+                                "Entry Tx": order_res.get("tx_sig", ""),
+                                "Last Exit Error": "",
+                            }
+                            save_bot_state(open_positions, closed_trades)
+                            print(f"[BUY_ENTRY] {pool_name} | Alloc: {alloc_sol} SOL @ {px} | Tx: {open_positions[p_addr]['Entry Tx']}")
+                        except Exception as exc:
+                            print(f"[!] BUY_ENTRY failed for {pool_name}: {exc}")
 
                 elif p_addr in open_positions and is_neg:
-                    pos = open_positions.pop(p_addr)
+                    pos = open_positions[p_addr]
                     entry_px = d(pos.get("Entry Price"), str(px))
                     alloc_sol = d(pos.get("Allocated SOL"), "0")
                     pnl_pct = (((px - entry_px) / entry_px) * Decimal("100")) if entry_px > 0 else Decimal("0")
@@ -723,21 +772,22 @@ def main() -> None:
                             pnl_pct=pnl_pct,
                         )
                         exit_tx = exit_res.get("tx_sig", "")
+                        open_positions.pop(p_addr, None)
+                        closed_trades.append({
+                            "Pool Name": pos.get("Pool Name", pool_name),
+                            "Entry (IST)": pos.get("Entry (IST)", ""),
+                            "Exit (IST)": ts_ist,
+                            "Allocated SOL": str(alloc_sol),
+                            "PnL (%)": f"{pnl_pct.quantize(Decimal('0.01')):+.2f}%",
+                            "Entry Tx": pos.get("Entry Tx", ""),
+                            "Exit Tx": exit_tx,
+                        })
+                        save_bot_state(open_positions, closed_trades)
+                        print(f"[SELL_EXIT] {pool_name} @ {px} | PnL: {pnl_pct:+.2f}% | Tx: {exit_tx}")
                     except Exception as exc:
-                        print(f"[!] SELL_EXIT failed for {pool_name}: {exc}")
-                        exit_tx = "SELL_FAILED"
-
-                    closed_trades.append({
-                        "Pool Name": pos.get("Pool Name", pool_name),
-                        "Entry (IST)": pos.get("Entry (IST)", ""),
-                        "Exit (IST)": ts_ist,
-                        "Allocated SOL": str(alloc_sol),
-                        "PnL (%)": f"{pnl_pct.quantize(Decimal('0.01')):+.2f}%",
-                        "Entry Tx": pos.get("Entry Tx", ""),
-                        "Exit Tx": exit_tx,
-                    })
-                    save_bot_state(open_positions, closed_trades)
-                    print(f"[SELL_EXIT] {pool_name} @ {px} | PnL: {pnl_pct:+.2f}% | Tx: {exit_tx}")
+                        pos["Last Exit Error"] = str(exc)[:200]
+                        save_bot_state(open_positions, closed_trades)
+                        print(f"[!] SELL_EXIT failed for {pool_name} (position kept open): {exc}")
 
             if p_addr in open_positions:
                 pos = open_positions[p_addr]
@@ -786,11 +836,11 @@ def main() -> None:
         else:
             print("No completed trades yet.")
 
-        print("\n--- TABLE 2: CURRENT ACTIVE POSITIVE CROSSOVERS ---")
+        print("\n--- TABLE 2: ACTIVE POSITION INDICATORS ---")
         if active_table_rows:
             print(pd.DataFrame(active_table_rows).to_string(index=False))
         else:
-            print("No active positive crossovers.")
+            print("No active position indicator rows.")
 
         time.sleep(INDICATOR_CHECK_INTERVAL)
 
