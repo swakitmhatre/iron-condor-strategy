@@ -11,6 +11,15 @@ import requests
 
 DELTA_BASE_URL = "https://api.india.delta.exchange"
 TIMEFRAMES: Tuple[str, ...] = ("5m", "15m", "30m", "60m")
+
+# Display label -> Delta Exchange /v2/history/candles `resolution` query param
+RESOLUTION_MAP: Dict[str, str] = {
+    "5m": "5m",
+    "15m": "15m",
+    "30m": "30m",
+    "60m": "1h",
+}
+
 TF_SECONDS: Dict[str, int] = {
     "5m": 300,
     "15m": 900,
@@ -25,7 +34,7 @@ SUPERTREND_MULTIPLIER = 1.0
 # Wilder RMA ATR needs warm-up history so Supertrend(10, 1) aligns with charting feeds.
 WARMUP_CANDLES = 300
 BACKTEST_CANDLES = 400
-CHUNK_CANDLES = 500
+CHUNK_CANDLES = 450
 REQUEST_SLEEP_SEC = 0.25
 
 # Requested coin aliases -> Delta India candidate perpetual symbols
@@ -91,7 +100,7 @@ class DeltaDataClient:
                     time.sleep(wait)
                     continue
                 if resp.status_code == 400:
-                    body = resp.text[:300].replace("\n", " ")
+                    body = resp.text[:350].replace("\n", " ")
                     print(f"[WARN] Delta 400 Bad Request on {path} params={params}: {body}")
                     return None
                 resp.raise_for_status()
@@ -144,7 +153,7 @@ class DeltaDataClient:
                 "end": int(end_ts),
             },
         )
-        if not payload:
+        if not payload or payload.get("success") is False:
             return pd.DataFrame()
 
         rows = payload.get("result") or []
@@ -175,9 +184,10 @@ class DeltaDataClient:
         timeframe: str,
         total_candles: int = WARMUP_CANDLES + BACKTEST_CANDLES,
     ) -> pd.DataFrame:
-        """Paginates backwards from current UTC time in bounded chunks so Supertrend has warm-up."""
+        """Paginates backwards from current UTC time using Delta's valid resolution syntax."""
+        api_resolution = RESOLUTION_MAP.get(timeframe)
         tf_seconds = TF_SECONDS.get(timeframe)
-        if not tf_seconds:
+        if not api_resolution or not tf_seconds:
             print(f"[WARN] Unsupported timeframe: {timeframe}")
             return pd.DataFrame()
 
@@ -190,7 +200,7 @@ class DeltaDataClient:
         max_pages = max(2, (total_candles // CHUNK_CANDLES) + 3)
 
         for _ in range(max_pages):
-            df_chunk = self.fetch_candles_chunk(symbol, timeframe, start_ts, end_ts)
+            df_chunk = self.fetch_candles_chunk(symbol, api_resolution, start_ts, end_ts)
             if not df_chunk.empty:
                 chunks.append(df_chunk)
 
