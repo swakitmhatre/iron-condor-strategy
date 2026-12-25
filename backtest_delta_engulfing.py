@@ -331,7 +331,7 @@ def _filter_meaningful_move(
 ) -> bool:
     if curr_o <= 0:
         return False
-    return (abs(curr_c - curr_o) / curr_o) > 0.009
+    return (abs(curr_c - curr_o) / curr_o) > 0.006
     #change from 0.005 to 0.008
 
 
