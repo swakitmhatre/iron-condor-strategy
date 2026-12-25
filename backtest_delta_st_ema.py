@@ -17,7 +17,8 @@ RESOLUTION_MAP: Dict[str, str] = {
     "15m": "15m",
     "30m": "30m",
     "60m": "1h",
-    "120m":"2h",
+    "2h": "2h",
+    "4h": "4h",
 }
 
 TF_SECONDS: Dict[str, int] = {
@@ -25,6 +26,8 @@ TF_SECONDS: Dict[str, int] = {
     "15m": 900,
     "30m": 1800,
     "60m": 3600,
+    "2h": 7200,
+    "4h": 14400,
 }
 
 LOOKBACK_DAYS = 30
@@ -72,11 +75,12 @@ def get_active_symbol_candidates() -> Dict[str, List[str]]:
 def get_active_timeframes() -> Tuple[str, ...]:
     """Comment/uncomment any timeframe below to include or exclude it from backtesting."""
     selected_tfs: List[str] = [
-        #"5m",
+        "5m",
         "15m",
         "30m",
         "60m",
-        "120m"
+        "2h",
+        "4h",
     ]
     return tuple(tf for tf in selected_tfs if tf in RESOLUTION_MAP and tf in TF_SECONDS)
 
@@ -453,7 +457,6 @@ def backtest_coin_timeframe(
         if in_position is None:
             bull_ok = _rules_match_all(ctx, active_rules.get("BULLISH_ENTRY", []))
             bear_ok = _rules_match_all(ctx, active_rules.get("BEARISH_ENTRY", []))
-            # Guard against mutually conflicting custom edits
             if bull_ok and not bear_ok:
                 in_position = {
                     "trend": "BULLISH_ST_EMA",
