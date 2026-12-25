@@ -362,8 +362,8 @@ def _filter_meaningful_move(
 def get_active_filters() -> List[Tuple[str, EngulfingFilter]]:
     """Comment/uncomment any engulfing filter line below to A/B test."""
     return [
-        # ("strong_body", _filter_strong_body),
-        # ("clear_dominance", _filter_clear_dominance),
+         ("strong_body", _filter_strong_body),
+         ("clear_dominance", _filter_clear_dominance),
          ("meaningful_move", _filter_meaningful_move),
     ]
 
