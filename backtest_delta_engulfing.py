@@ -57,7 +57,7 @@ def get_active_symbol_candidates() -> Dict[str, List[str]]:
         # "HYPE",
         # "WLD",
         # "ZCASH",
-        "SUI",
+         "SUI",
         # "PEPE",
         "XRP",
         "BTC",
@@ -69,8 +69,8 @@ def get_active_symbol_candidates() -> Dict[str, List[str]]:
 def get_active_timeframes() -> Tuple[str, ...]:
     """Comment/uncomment any timeframe below to include or exclude it from backtesting."""
     selected_tfs: List[str] = [
-        #"5m",
-        #"15m",
+        "5m",
+        "15m",
         "30m",
         "60m",
     ]
@@ -288,7 +288,7 @@ def compute_supertrend(
     n = len(out)
     final_upper = np.full(n, np.nan, dtype=float)
     final_lower = np.full(n, np.nan, dtype=float)
-    direction = np.zeros(n, dtype=int)
+    direction = np.zeros(n, dtype=int)  # 1 = bullish, -1 = bearish
     st_line = np.full(n, np.nan, dtype=float)
 
     start = period
@@ -356,7 +356,7 @@ def _filter_meaningful_move(
 ) -> bool:
     if curr_o <= 0:
         return False
-    return (abs(curr_c - curr_o) / curr_o) > 0.007
+    return (abs(curr_c - curr_o) / curr_o) > 0.005
 
 
 def get_active_filters() -> List[Tuple[str, EngulfingFilter]]:
@@ -364,51 +364,85 @@ def get_active_filters() -> List[Tuple[str, EngulfingFilter]]:
     return [
         # ("strong_body", _filter_strong_body),
         # ("clear_dominance", _filter_clear_dominance),
-          ("meaningful_move", _filter_meaningful_move),
+         ("meaningful_move", _filter_meaningful_move),
     ]
 
 
-# Exit rule signature: (open_curr, high_curr, low_curr, close_curr, open_prev, high_prev, low_prev, close_prev) -> bool
-ExitRule = Callable[[float, float, float, float, float, float, float, float], bool]
+# Exit rule signature:
+# (open_curr, high_curr, low_curr, close_curr, open_prev, high_prev, low_prev, close_prev, st_val, st_dir) -> bool
+ExitRule = Callable[[float, float, float, float, float, float, float, float, float, int], bool]
 
 
 def _exit_bull_close_lt_prev_close(
-    o_c: float, h_c: float, l_c: float, c_c: float, o_p: float, h_p: float, l_p: float, c_p: float
+    o_c: float, h_c: float, l_c: float, c_c: float,
+    o_p: float, h_p: float, l_p: float, c_p: float,
+    st_val: float, st_dir: int,
 ) -> bool:
     return c_c < c_p
 
 
 def _exit_bull_high_lt_prev_high(
-    o_c: float, h_c: float, l_c: float, c_c: float, o_p: float, h_p: float, l_p: float, c_p: float
+    o_c: float, h_c: float, l_c: float, c_c: float,
+    o_p: float, h_p: float, l_p: float, c_p: float,
+    st_val: float, st_dir: int,
 ) -> bool:
     return h_c < h_p
 
 
+def _exit_bull_supertrend_flip(
+    o_c: float, h_c: float, l_c: float, c_c: float,
+    o_p: float, h_p: float, l_p: float, c_p: float,
+    st_val: float, st_dir: int,
+) -> bool:
+    if np.isnan(st_val):
+        return False
+    return st_dir == -1 or c_c < st_val
+
+
 def _exit_bear_close_gt_prev_close(
-    o_c: float, h_c: float, l_c: float, c_c: float, o_p: float, h_p: float, l_p: float, c_p: float
+    o_c: float, h_c: float, l_c: float, c_c: float,
+    o_p: float, h_p: float, l_p: float, c_p: float,
+    st_val: float, st_dir: int,
 ) -> bool:
     return c_c > c_p
 
 
 def _exit_bear_low_gt_prev_low(
-    o_c: float, h_c: float, l_c: float, c_c: float, o_p: float, h_p: float, l_p: float, c_p: float
+    o_c: float, h_c: float, l_c: float, c_c: float,
+    o_p: float, h_p: float, l_p: float, c_p: float,
+    st_val: float, st_dir: int,
 ) -> bool:
     return l_c > l_p
 
 
+def _exit_bear_supertrend_flip(
+    o_c: float, h_c: float, l_c: float, c_c: float,
+    o_p: float, h_p: float, l_p: float, c_p: float,
+    st_val: float, st_dir: int,
+) -> bool:
+    if np.isnan(st_val):
+        return False
+    return st_dir == 1 or c_c > st_val
+
+
 def get_active_exit_rules() -> Dict[str, List[Tuple[str, ExitRule]]]:
     """
-    Comment/uncomment any exit rule below to compare close vs. high/low exits.
-    Within each side, active rules are combined with OR (any match exits).
+    Comment/uncomment any exit rule below to compare:
+      1. Close-based exits
+      2. High/Low-based exits
+      3. Supertrend-based exits
+    Within each side, active rules combine with OR (any triggered rule exits).
     """
     return {
         "BULLISH_ENGULFING": [
             #("close_lt_prev_close", _exit_bull_close_lt_prev_close),
-            ("high_lt_prev_high", _exit_bull_high_lt_prev_high),
+            # ("high_lt_prev_high", _exit_bull_high_lt_prev_high),
+             ("supertrend_bearish_flip", _exit_bull_supertrend_flip),
         ],
         "BEARISH_ENGULFING": [
             #("close_gt_prev_close", _exit_bear_close_gt_prev_close),
-            ("low_gt_prev_low", _exit_bear_low_gt_prev_low),
+            # ("low_gt_prev_low", _exit_bear_low_gt_prev_low),
+             ("supertrend_bullish_flip", _exit_bear_supertrend_flip),
         ],
     }
 
@@ -464,7 +498,7 @@ def detect_engulfing(
 
 def evaluate_exit(
     trend: str,
-    bar: Tuple[float, float, float, float, float, float, float, float],
+    bar: Tuple[float, float, float, float, float, float, float, float, float, int],
     exit_rules: Dict[str, List[Tuple[str, ExitRule]]],
 ) -> Optional[str]:
     triggered: List[str] = []
@@ -509,7 +543,8 @@ def backtest_coin_timeframe(
         l_p = float(data["low"].iloc[i - 1])
         c_p = float(data["close"].iloc[i - 1])
 
-        st_curr = data["supertrend"].iloc[i]
+        st_curr = float(data["supertrend"].iloc[i])
+        st_dir = int(data["st_dir"].iloc[i])
         ts_str = data["timestamp_ist"].iloc[i].strftime("%Y-%m-%d %H:%M IST")
 
         if np.isnan(st_curr) or c_c <= 0:
@@ -517,13 +552,13 @@ def backtest_coin_timeframe(
 
         if in_position is None:
             pattern = detect_engulfing(data, i, active_filters=active_filters)
-            if pattern == "BULLISH_ENGULFING" and c_c > float(st_curr):
+            if pattern == "BULLISH_ENGULFING" and c_c > st_curr:
                 in_position = {
                     "trend": "BULLISH_ENGULFING",
                     "entry_time": ts_str,
                     "entry_price": c_c,
                 }
-            elif pattern == "BEARISH_ENGULFING" and c_c < float(st_curr):
+            elif pattern == "BEARISH_ENGULFING" and c_c < st_curr:
                 in_position = {
                     "trend": "BEARISH_ENGULFING",
                     "entry_time": ts_str,
@@ -536,7 +571,7 @@ def backtest_coin_timeframe(
                 in_position = None
                 continue
 
-            bar = (o_c, h_c, l_c, c_c, o_p, h_p, l_p, c_p)
+            bar = (o_c, h_c, l_c, c_c, o_p, h_p, l_p, c_p, st_curr, st_dir)
             exit_reason = evaluate_exit(trend, bar, rules)
             if exit_reason:
                 if trend == "BULLISH_ENGULFING":
