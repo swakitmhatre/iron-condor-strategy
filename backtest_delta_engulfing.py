@@ -26,7 +26,7 @@ TF_SECONDS: Dict[str, int] = {
     "60m": 3600,
 }
 
-LOOKBACK_DAYS = 30
+LOOKBACK_DAYS = 60
 WARMUP_CANDLES = 300
 CHUNK_CANDLES = 450
 MAX_PAGINATION_PAGES = 35
@@ -54,12 +54,12 @@ def get_active_symbol_candidates() -> Dict[str, List[str]]:
     """Comment/uncomment any coin below to include or exclude it from scanning."""
     selected_coins: List[str] = [
         "SOL",
-        "HYPE",
-        "WLD",
-        "ZCASH",
+        #"HYPE",
+        #"WLD",
+        #"ZCASH",
         "SUI",
-        "PEPE",
-        "XRP",
+        #"PEPE",
+        #"XRP",
         "BTC",
         "ETH",
     ]
