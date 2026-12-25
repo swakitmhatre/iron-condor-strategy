@@ -357,7 +357,7 @@ def backtest_coin_timeframe(
         st_curr = data["supertrend"].iloc[i]
         ts_str = data["timestamp_ist"].iloc[i].strftime("%Y-%m-%d %H:%M IST")
 
-        if np.isnan(st_curr):
+        if np.isnan(st_curr) or close_curr <= 0:
             continue
 
         if in_position is None:
@@ -377,6 +377,10 @@ def backtest_coin_timeframe(
         else:
             trend = str(in_position["trend"])
             entry_price = float(in_position["entry_price"])
+            if entry_price <= 0:
+                in_position = None
+                continue
+
             should_exit = (
                 (trend == "BULLISH_ENGULFING" and close_curr < close_prev)
                 or (trend == "BEARISH_ENGULFING" and close_curr > close_prev)
@@ -410,15 +414,19 @@ def backtest_coin_timeframe(
 def print_tables_by_coin_and_timeframe(
     results: Dict[str, Dict[str, List[TradeRecord]]],
 ) -> None:
-    """Prints a separate table for each coin, grouped by timeframe sequence."""
+    """Prints a separate table for each coin, grouped by timeframe sequence, with totals."""
     for coin, tf_map in results.items():
         print(f"\n{'=' * 96}")
         print(f"COIN: {coin}")
         print(f"{'=' * 96}")
 
         rows: List[Dict[str, object]] = []
+        raw_trades: List[TradeRecord] = []
+
         for tf in TIMEFRAMES:
-            for tr in tf_map.get(tf, []):
+            tf_trades = tf_map.get(tf) or []
+            for tr in tf_trades:
+                raw_trades.append(tr)
                 rows.append(
                     {
                         "timeframe": tr.timeframe,
@@ -433,6 +441,8 @@ def print_tables_by_coin_and_timeframe(
 
         if not rows:
             print("No completed trades in the evaluated window.")
+            print(f"{'-' * 96}")
+            print(f"TOTAL TRADES: 0 | TOTAL % PNL: +0.00% | TOTAL INR PNL: +0.00")
             continue
 
         table_df = pd.DataFrame(rows)
@@ -440,43 +450,56 @@ def print_tables_by_coin_and_timeframe(
         table_df = table_df.sort_values(["tf_order", "entry_time"]).drop(columns=["tf_order"])
         print(table_df.to_string(index=False))
 
+        total_trades = len(raw_trades)
+        total_pnl_pct = sum(float(tr.pnl_pct) for tr in raw_trades)
+        total_pnl_inr = sum(float(tr.pnl_inr) for tr in raw_trades)
+        print(f"{'-' * 96}")
+        print(
+            f"TOTAL TRADES: {total_trades} | "
+            f"TOTAL % PNL: {total_pnl_pct:+.2f}% | "
+            f"TOTAL INR PNL: {total_pnl_inr:+,.2f}"
+        )
+
 
 def run_backtest() -> None:
-    client = DeltaDataClient()
-    active_symbols = client.get_active_perpetual_symbols()
-    if not active_symbols:
-        print("[WARN] No active perpetual symbols returned by Delta India API.")
-        return
+    try:
+        client = DeltaDataClient()
+        active_symbols = client.get_active_perpetual_symbols()
+        if not active_symbols:
+            print("[WARN] No active perpetual symbols returned by Delta India API.")
+            return
 
-    all_results: Dict[str, Dict[str, List[TradeRecord]]] = {}
+        all_results: Dict[str, Dict[str, List[TradeRecord]]] = {}
 
-    for coin, candidates in SYMBOL_CANDIDATES.items():
-        matched_symbol = next((s for s in candidates if s in active_symbols), None)
-        if not matched_symbol:
-            print(f"[SKIP] {coin}: no active perpetual symbol found on Delta India ({candidates}).")
-            continue
+        for coin, candidates in SYMBOL_CANDIDATES.items():
+            matched_symbol = next((s for s in candidates if s in active_symbols), None)
+            if not matched_symbol:
+                print(f"[SKIP] {coin}: no active perpetual symbol found on Delta India ({candidates}).")
+                continue
 
-        all_results[coin] = {}
-        for tf in TIMEFRAMES:
-            try:
-                df = client.fetch_history(
-                    symbol=matched_symbol,
-                    timeframe=tf,
-                    total_candles=WARMUP_CANDLES + BACKTEST_CANDLES,
-                )
-                trades = backtest_coin_timeframe(
-                    coin=coin,
-                    symbol=matched_symbol,
-                    timeframe=tf,
-                    df=df,
-                    capital_inr=CAPITAL_PER_TRADE_INR,
-                )
-                all_results[coin][tf] = trades
-            except Exception as exc:
-                print(f"[ERROR] {coin} ({matched_symbol}) {tf} failed: {exc}")
-                all_results[coin][tf] = []
+            all_results[coin] = {}
+            for tf in TIMEFRAMES:
+                try:
+                    df = client.fetch_history(
+                        symbol=matched_symbol,
+                        timeframe=tf,
+                        total_candles=WARMUP_CANDLES + BACKTEST_CANDLES,
+                    )
+                    trades = backtest_coin_timeframe(
+                        coin=coin,
+                        symbol=matched_symbol,
+                        timeframe=tf,
+                        df=df,
+                        capital_inr=CAPITAL_PER_TRADE_INR,
+                    )
+                    all_results[coin][tf] = trades
+                except Exception as exc:
+                    print(f"[ERROR] {coin} ({matched_symbol}) {tf} failed: {exc}")
+                    all_results[coin][tf] = []
 
-    print_tables_by_coin_and_timeframe(all_results)
+        print_tables_by_coin_and_timeframe(all_results)
+    except Exception as exc:
+        print(f"[FATAL] Backtest run aborted safely: {exc}")
 
 
 if __name__ == "__main__":
