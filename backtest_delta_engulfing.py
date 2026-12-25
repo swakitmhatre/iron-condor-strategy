@@ -436,13 +436,13 @@ def get_active_exit_rules() -> Dict[str, List[Tuple[str, ExitRule]]]:
     return {
         "BULLISH_ENGULFING": [
             #("close_lt_prev_close", _exit_bull_close_lt_prev_close),
-            #("high_lt_prev_high", _exit_bull_high_lt_prev_high),
-            ("supertrend_bearish_flip", _exit_bull_supertrend_flip),
+            ("high_lt_prev_high", _exit_bull_high_lt_prev_high),
+            #("supertrend_bearish_flip", _exit_bull_supertrend_flip),
         ],
         "BEARISH_ENGULFING": [
             #("close_gt_prev_close", _exit_bear_close_gt_prev_close),
-            #("low_gt_prev_low", _exit_bear_low_gt_prev_low),
-            ("supertrend_bullish_flip", _exit_bear_supertrend_flip),
+            ("low_gt_prev_low", _exit_bear_low_gt_prev_low),
+            #("supertrend_bullish_flip", _exit_bear_supertrend_flip),
         ],
     }
 
