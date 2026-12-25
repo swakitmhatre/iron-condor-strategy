@@ -71,7 +71,7 @@ def get_active_timeframes() -> Tuple[str, ...]:
     selected_tfs: List[str] = [
         #"5m",
         #"15m",
-        #"30m",
+        "30m",
         "60m",
     ]
     return tuple(tf for tf in selected_tfs if tf in RESOLUTION_MAP and tf in TF_SECONDS)
@@ -642,7 +642,7 @@ def print_tables_by_coin_and_timeframe(
             table_df = pd.DataFrame(rows)
             table_df["tf_order"] = table_df["timeframe"].map({tf: idx for idx, tf in enumerate(timeframes)})
             table_df = table_df.sort_values(["tf_order", "entry_time"]).drop(columns=["tf_order"])
-            print(table_df.to_string(index=False))
+            #print(table_df.to_string(index=False))
 
         summary_rows: List[Dict[str, object]] = []
         grand_trades = 0
