@@ -30,7 +30,7 @@ TF_SECONDS: Dict[str, int] = {
     "4h": 14400,
 }
 
-LOOKBACK_DAYS = 60
+LOOKBACK_DAYS = 120
 EMA_PERIOD = 200
 SUPERTREND_PERIOD = 10
 SUPERTREND_MULTIPLIER = 2.0
@@ -76,7 +76,7 @@ def get_active_timeframes() -> Tuple[str, ...]:
     """Comment/uncomment any timeframe below to include or exclude it from backtesting."""
     selected_tfs: List[str] = [
         #"5m",
-        "15m",
+        #"15m",
         "30m",
         "60m",
         "2h",
