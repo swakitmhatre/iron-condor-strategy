@@ -30,7 +30,7 @@ TF_SECONDS: Dict[str, int] = {
     "4h": 14400,
 }
 
-LOOKBACK_DAYS = 30
+LOOKBACK_DAYS = 60
 EMA_PERIOD = 200
 SUPERTREND_PERIOD = 10
 SUPERTREND_MULTIPLIER = 2.0
@@ -62,8 +62,8 @@ def get_active_symbol_candidates() -> Dict[str, List[str]]:
         #"SOL",
         # "HYPE",
         # "WLD",
-         "ZCASH",
-         "SUI",
+        # "ZCASH",
+        # "SUI",
         # "PEPE",
         #"XRP",
         "BTC",
