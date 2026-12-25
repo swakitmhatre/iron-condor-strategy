@@ -69,7 +69,7 @@ def get_active_symbol_candidates() -> Dict[str, List[str]]:
 def get_active_timeframes() -> Tuple[str, ...]:
     """Comment/uncomment any timeframe below to include or exclude it from backtesting."""
     selected_tfs: List[str] = [
-        "5m",
+        #"5m",
         "15m",
         "30m",
         "60m",
