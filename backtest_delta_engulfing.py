@@ -348,7 +348,7 @@ def _filter_clear_dominance(
     prev_body = abs(prev_c - prev_o)
     if prev_body <= 0:
         return False
-    return abs(curr_c - curr_o) > 1.40 * prev_body
+    return abs(curr_c - curr_o) > 1.50 * prev_body
 
 
 def _filter_meaningful_move(
@@ -356,7 +356,7 @@ def _filter_meaningful_move(
 ) -> bool:
     if curr_o <= 0:
         return False
-    return (abs(curr_c - curr_o) / curr_o) > 0.008
+    return (abs(curr_c - curr_o) / curr_o) > 0.007
 
 
 def get_active_filters() -> List[Tuple[str, EngulfingFilter]]:
