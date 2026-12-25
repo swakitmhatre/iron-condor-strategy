@@ -10,7 +10,6 @@ import pandas as pd
 import requests
 
 DELTA_BASE_URL = "https://api.india.delta.exchange"
-TIMEFRAMES: Tuple[str, ...] = ("5m", "15m", "30m", "60m")
 
 # Display label -> Delta Exchange /v2/history/candles `resolution` query param
 RESOLUTION_MAP: Dict[str, str] = {
@@ -27,15 +26,15 @@ TF_SECONDS: Dict[str, int] = {
     "60m": 3600,
 }
 
+LOOKBACK_DAYS = 30
+WARMUP_CANDLES = 300
+CHUNK_CANDLES = 450
+MAX_PAGINATION_PAGES = 35
+REQUEST_SLEEP_SEC = 0.35
+
 CAPITAL_PER_TRADE_INR = 100_000.0
 SUPERTREND_PERIOD = 10
 SUPERTREND_MULTIPLIER = 1.0
-
-# Wilder RMA ATR needs warm-up history so Supertrend(10, 1) aligns with charting feeds.
-WARMUP_CANDLES = 300
-BACKTEST_CANDLES = 400
-CHUNK_CANDLES = 450
-REQUEST_SLEEP_SEC = 0.25
 
 # Requested coin aliases -> Delta India candidate perpetual symbols
 SYMBOL_CANDIDATES: Dict[str, List[str]] = {
@@ -49,6 +48,33 @@ SYMBOL_CANDIDATES: Dict[str, List[str]] = {
     "BTC": ["BTCUSD"],
     "ETH": ["ETHUSD"],
 }
+
+
+def get_active_symbol_candidates() -> Dict[str, List[str]]:
+    """Comment/uncomment any coin below to include or exclude it from scanning."""
+    selected_coins: List[str] = [
+        "SOL",
+        # "HYPE",
+        # "WLD",
+        # "ZCASH",
+        "SUI",
+        # "PEPE",
+        "XRP",
+        "BTC",
+        "ETH",
+    ]
+    return {coin: SYMBOL_CANDIDATES[coin] for coin in selected_coins if coin in SYMBOL_CANDIDATES}
+
+
+def get_active_timeframes() -> Tuple[str, ...]:
+    """Comment/uncomment any timeframe below to include or exclude it from backtesting."""
+    selected_tfs: List[str] = [
+        #"5m",
+        #"15m",
+        "30m",
+        "60m",
+    ]
+    return tuple(tf for tf in selected_tfs if tf in RESOLUTION_MAP and tf in TF_SECONDS)
 
 
 @dataclass
@@ -91,7 +117,7 @@ class DeltaDataClient:
             try:
                 resp = self.session.get(url, params=params, timeout=self.timeout)
                 if resp.status_code == 429:
-                    wait = min(30.0, 2.0 * attempt)
+                    wait = min(30.0, 2.5 * attempt)
                     print(f"[WARN] Delta 429 rate limit on {path}. Sleeping {wait:.1f}s...")
                     time.sleep(wait)
                     continue
@@ -183,51 +209,50 @@ class DeltaDataClient:
         self,
         symbol: str,
         timeframe: str,
-        total_candles: int = WARMUP_CANDLES + BACKTEST_CANDLES,
-    ) -> pd.DataFrame:
-        """Paginates backwards from current UTC time using Delta's valid resolution syntax."""
+        days: int = LOOKBACK_DAYS,
+        warmup_candles: int = WARMUP_CANDLES,
+    ) -> Tuple[pd.DataFrame, int]:
+        """Paginates backwards to cover `days` plus warm-up candles for Supertrend."""
         api_resolution = RESOLUTION_MAP.get(timeframe)
         tf_seconds = TF_SECONDS.get(timeframe)
         if not api_resolution or not tf_seconds:
             print(f"[WARN] Unsupported timeframe: {timeframe}")
-            return pd.DataFrame()
+            return pd.DataFrame(), 0
 
         now_ts = int(datetime.now(timezone.utc).timestamp())
+        window_start_ts = now_ts - (days * 24 * 3600)
+        fetch_start_ts = max(0, window_start_ts - (warmup_candles * tf_seconds))
+
         chunk_span = tf_seconds * CHUNK_CANDLES
         end_ts = now_ts
-        start_ts = max(0, end_ts - chunk_span)
+        start_ts = max(fetch_start_ts, end_ts - chunk_span)
 
         chunks: List[pd.DataFrame] = []
-        max_pages = max(2, (total_candles // CHUNK_CANDLES) + 3)
-
-        for _ in range(max_pages):
+        for _ in range(MAX_PAGINATION_PAGES):
             df_chunk = self.fetch_candles_chunk(symbol, api_resolution, start_ts, end_ts)
             if not df_chunk.empty:
                 chunks.append(df_chunk)
 
-            end_ts = start_ts - tf_seconds
-            if end_ts <= 0:
+            if start_ts <= fetch_start_ts:
                 break
-            start_ts = max(0, end_ts - chunk_span)
+
+            end_ts = start_ts - tf_seconds
+            if end_ts <= fetch_start_ts:
+                break
+            start_ts = max(fetch_start_ts, end_ts - chunk_span)
             time.sleep(REQUEST_SLEEP_SEC)
 
-            if chunks:
-                merged_len = len(pd.concat(chunks, ignore_index=True).drop_duplicates("ts"))
-                if merged_len >= total_candles:
-                    break
-
         if not chunks:
-            return pd.DataFrame()
+            return pd.DataFrame(), window_start_ts
 
         df = (
             pd.concat(chunks, ignore_index=True)
             .sort_values("ts")
             .drop_duplicates("ts", keep="last")
-            .tail(total_candles)
             .reset_index(drop=True)
         )
         df["timestamp_ist"] = pd.to_datetime(df["ts"], unit="s", utc=True).dt.tz_convert("Asia/Kolkata")
-        return df
+        return df, window_start_ts
 
 
 def compute_supertrend(
@@ -263,7 +288,7 @@ def compute_supertrend(
     n = len(out)
     final_upper = np.full(n, np.nan, dtype=float)
     final_lower = np.full(n, np.nan, dtype=float)
-    direction = np.zeros(n, dtype=int)  # 1 = bullish, -1 = bearish
+    direction = np.zeros(n, dtype=int)
     st_line = np.full(n, np.nan, dtype=float)
 
     start = period
@@ -331,8 +356,7 @@ def _filter_meaningful_move(
 ) -> bool:
     if curr_o <= 0:
         return False
-    return (abs(curr_c - curr_o) / curr_o) > 0.006
-    #change from 0.005 to 0.008
+    return (abs(curr_c - curr_o) / curr_o) > 0.005
 
 
 def get_active_filters() -> List[Tuple[str, EngulfingFilter]]:
@@ -340,7 +364,7 @@ def get_active_filters() -> List[Tuple[str, EngulfingFilter]]:
     return [
         # ("strong_body", _filter_strong_body),
         # ("clear_dominance", _filter_clear_dominance),
-          ("meaningful_move", _filter_meaningful_move),
+        # ("meaningful_move", _filter_meaningful_move),
     ]
 
 
@@ -379,12 +403,12 @@ def get_active_exit_rules() -> Dict[str, List[Tuple[str, ExitRule]]]:
     """
     return {
         "BULLISH_ENGULFING": [
-            #("close_lt_prev_close", _exit_bull_close_lt_prev_close),
-            ("high_lt_prev_high", _exit_bull_high_lt_prev_high),
+            ("close_lt_prev_close", _exit_bull_close_lt_prev_close),
+            # ("high_lt_prev_high", _exit_bull_high_lt_prev_high),
         ],
         "BEARISH_ENGULFING": [
-            #("close_gt_prev_close", _exit_bear_close_gt_prev_close),
-            ("low_gt_prev_low", _exit_bear_low_gt_prev_low),
+            ("close_gt_prev_close", _exit_bear_close_gt_prev_close),
+            # ("low_gt_prev_low", _exit_bear_low_gt_prev_low),
         ],
     }
 
@@ -455,20 +479,24 @@ def backtest_coin_timeframe(
     symbol: str,
     timeframe: str,
     df: pd.DataFrame,
+    window_start_ts: int,
     capital_inr: float = CAPITAL_PER_TRADE_INR,
     active_filters: Optional[List[Tuple[str, EngulfingFilter]]] = None,
     exit_rules: Optional[Dict[str, List[Tuple[str, ExitRule]]]] = None,
 ) -> List[TradeRecord]:
-    min_needed = SUPERTREND_PERIOD + WARMUP_CANDLES + 2
-    if df.empty or len(df) < min_needed:
+    if df.empty or len(df) < SUPERTREND_PERIOD + 2:
         return []
 
     rules = exit_rules if exit_rules is not None else get_active_exit_rules()
     data = compute_supertrend(df, SUPERTREND_PERIOD, SUPERTREND_MULTIPLIER)
     trades: List[TradeRecord] = []
 
+    window_indices = data.index[data["ts"] >= int(window_start_ts)].tolist()
+    if not window_indices:
+        return []
+
+    start_eval_idx = max(window_indices[0], SUPERTREND_PERIOD + 1)
     in_position: Optional[Dict[str, object]] = None
-    start_eval_idx = max(WARMUP_CANDLES, SUPERTREND_PERIOD + 1)
 
     for i in range(start_eval_idx, len(data)):
         o_c = float(data["open"].iloc[i])
@@ -539,13 +567,16 @@ def backtest_coin_timeframe(
 
 def print_tables_by_coin_and_timeframe(
     results: Dict[str, Dict[str, List[TradeRecord]]],
+    timeframes: Tuple[str, ...],
     active_filter_names: List[str],
     exit_rules: Dict[str, List[Tuple[str, ExitRule]]],
 ) -> None:
     filter_label = ", ".join(active_filter_names) if active_filter_names else "NONE (baseline)"
     bull_rules = ", ".join(n for n, _ in exit_rules.get("BULLISH_ENGULFING", [])) or "NONE"
     bear_rules = ", ".join(n for n, _ in exit_rules.get("BEARISH_ENGULFING", [])) or "NONE"
-    print(f"\nACTIVE ENGULFING FILTERS: {filter_label}")
+    print(f"\nLOOKBACK WINDOW: Last {LOOKBACK_DAYS} days (warmup: {WARMUP_CANDLES} candles)")
+    print(f"ACTIVE TIMEFRAMES: {', '.join(timeframes) if timeframes else 'NONE'}")
+    print(f"ACTIVE ENGULFING FILTERS: {filter_label}")
     print(f"ACTIVE EXIT RULES -> BULL: [{bull_rules}] | BEAR: [{bear_rules}]")
 
     for coin, tf_map in results.items():
@@ -554,7 +585,7 @@ def print_tables_by_coin_and_timeframe(
         print(f"{'=' * 112}")
 
         rows: List[Dict[str, object]] = []
-        for tf in TIMEFRAMES:
+        for tf in timeframes:
             tf_trades = tf_map.get(tf) or []
             for tr in tf_trades:
                 rows.append(
@@ -574,7 +605,7 @@ def print_tables_by_coin_and_timeframe(
             print("No completed trades in the evaluated window.")
         else:
             table_df = pd.DataFrame(rows)
-            table_df["tf_order"] = table_df["timeframe"].map({tf: idx for idx, tf in enumerate(TIMEFRAMES)})
+            table_df["tf_order"] = table_df["timeframe"].map({tf: idx for idx, tf in enumerate(timeframes)})
             table_df = table_df.sort_values(["tf_order", "entry_time"]).drop(columns=["tf_order"])
             print(table_df.to_string(index=False))
 
@@ -583,7 +614,7 @@ def print_tables_by_coin_and_timeframe(
         grand_pnl_pct = 0.0
         grand_pnl_inr = 0.0
 
-        for tf in TIMEFRAMES:
+        for tf in timeframes:
             tf_trades = tf_map.get(tf) or []
             tf_count = len(tf_trades)
             tf_pnl_pct = sum(float(tr.pnl_pct) for tr in tf_trades)
@@ -620,6 +651,15 @@ def print_tables_by_coin_and_timeframe(
 
 def run_backtest() -> None:
     try:
+        symbol_candidates = get_active_symbol_candidates()
+        timeframes = get_active_timeframes()
+        if not symbol_candidates:
+            print("[WARN] No symbols enabled in get_active_symbol_candidates().")
+            return
+        if not timeframes:
+            print("[WARN] No timeframes enabled in get_active_timeframes().")
+            return
+
         active_filters = get_active_filters()
         active_filter_names = [name for name, _ in active_filters]
         exit_rules = get_active_exit_rules()
@@ -632,25 +672,27 @@ def run_backtest() -> None:
 
         all_results: Dict[str, Dict[str, List[TradeRecord]]] = {}
 
-        for coin, candidates in SYMBOL_CANDIDATES.items():
+        for coin, candidates in symbol_candidates.items():
             matched_symbol = next((s for s in candidates if s in active_symbols), None)
             if not matched_symbol:
                 print(f"[SKIP] {coin}: no active perpetual symbol found on Delta India ({candidates}).")
                 continue
 
             all_results[coin] = {}
-            for tf in TIMEFRAMES:
+            for tf in timeframes:
                 try:
-                    df = client.fetch_history(
+                    df, window_start_ts = client.fetch_history(
                         symbol=matched_symbol,
                         timeframe=tf,
-                        total_candles=WARMUP_CANDLES + BACKTEST_CANDLES,
+                        days=LOOKBACK_DAYS,
+                        warmup_candles=WARMUP_CANDLES,
                     )
                     trades = backtest_coin_timeframe(
                         coin=coin,
                         symbol=matched_symbol,
                         timeframe=tf,
                         df=df,
+                        window_start_ts=window_start_ts,
                         capital_inr=CAPITAL_PER_TRADE_INR,
                         active_filters=active_filters,
                         exit_rules=exit_rules,
@@ -660,7 +702,12 @@ def run_backtest() -> None:
                     print(f"[ERROR] {coin} ({matched_symbol}) {tf} failed: {exc}")
                     all_results[coin][tf] = []
 
-        print_tables_by_coin_and_timeframe(all_results, active_filter_names, exit_rules)
+        print_tables_by_coin_and_timeframe(
+            all_results,
+            timeframes=timeframes,
+            active_filter_names=active_filter_names,
+            exit_rules=exit_rules,
+        )
     except Exception as exc:
         print(f"[FATAL] Backtest run aborted safely: {exc}")
 
