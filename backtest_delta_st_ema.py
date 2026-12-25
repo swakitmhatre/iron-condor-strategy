@@ -60,14 +60,14 @@ def get_active_symbol_candidates() -> Dict[str, List[str]]:
     """Comment/uncomment any coin below to include or exclude it from backtesting."""
     selected_coins: List[str] = [
         "SOL",
-        # "HYPE",
-        # "WLD",
-        #"ZCASH",
-        #"SUI",
-        # "PEPE",
-        #"XRP",
-        #"BTC",
-        #"ETH",
+         "HYPE",
+         "WLD",
+        "ZCASH",
+        "SUI",
+         "PEPE",
+        "XRP",
+        "BTC",
+        "ETH",
     ]
     return {c: SYMBOL_CANDIDATES[c] for c in selected_coins if c in SYMBOL_CANDIDATES}
 
@@ -76,8 +76,8 @@ def get_active_timeframes() -> Tuple[str, ...]:
     """Comment/uncomment any timeframe below to include or exclude it from backtesting."""
     selected_tfs: List[str] = [
         #"5m",
-        #"15m",
-        #"30m",
+        "15m",
+        "30m",
         "60m",
         "2h",
         "4h",
@@ -538,7 +538,7 @@ def print_tables_by_coin_and_timeframe(
             table_df = pd.DataFrame(rows)
             table_df["tf_order"] = table_df["timeframe"].map({tf: idx for idx, tf in enumerate(timeframes)})
             table_df = table_df.sort_values(["tf_order", "entry_time"]).drop(columns=["tf_order"])
-            print(table_df.to_string(index=False))
+            #print(table_df.to_string(index=False))
 
         summary_rows: List[Dict[str, object]] = []
         total_trades = 0
