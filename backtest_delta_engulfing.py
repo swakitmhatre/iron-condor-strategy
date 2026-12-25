@@ -60,7 +60,7 @@ def get_active_symbol_candidates() -> Dict[str, List[str]]:
         "SUI",
         #"PEPE",
         #"XRP",
-        "BTC",
+        #"BTC",
         #"ETH",
     ]
     return {coin: SYMBOL_CANDIDATES[coin] for coin in selected_coins if coin in SYMBOL_CANDIDATES}
@@ -348,7 +348,7 @@ def _filter_clear_dominance(
     prev_body = abs(prev_c - prev_o)
     if prev_body <= 0:
         return False
-    return abs(curr_c - curr_o) > 1.50 * prev_body
+    return abs(curr_c - curr_o) > 1.40 * prev_body
 
 
 def _filter_meaningful_move(
