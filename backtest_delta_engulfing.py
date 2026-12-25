@@ -12,6 +12,7 @@ import requests
 DELTA_BASE_URL = "https://api.india.delta.exchange"
 TIMEFRAMES: Tuple[str, ...] = ("5m", "15m", "30m", "60m")
 
+# Display label -> Delta Exchange /v2/history/candles `resolution` query param
 RESOLUTION_MAP: Dict[str, str] = {
     "5m": "5m",
     "15m": "15m",
@@ -30,11 +31,13 @@ CAPITAL_PER_TRADE_INR = 100_000.0
 SUPERTREND_PERIOD = 10
 SUPERTREND_MULTIPLIER = 1.0
 
+# Wilder RMA ATR needs warm-up history so Supertrend(10, 1) aligns with charting feeds.
 WARMUP_CANDLES = 300
 BACKTEST_CANDLES = 400
 CHUNK_CANDLES = 450
 REQUEST_SLEEP_SEC = 0.25
 
+# Requested coin aliases -> Delta India candidate perpetual symbols
 SYMBOL_CANDIDATES: Dict[str, List[str]] = {
     "SOL": ["SOLUSD"],
     "HYPE": ["HYPEUSD"],
@@ -53,16 +56,19 @@ class TradeRecord:
     coin: str
     symbol: str
     timeframe: str
-    trend: str
+    trend: str          # "BULLISH_ENGULFING" or "BEARISH_ENGULFING"
     entry_time: str
     exit_time: str
     entry_price: float
     exit_price: float
+    exit_reason: str
     pnl_pct: float
     pnl_inr: float
 
 
 class DeltaDataClient:
+    """Fetches active Delta India perpetual symbols and historical OHLCV candles safely."""
+
     def __init__(
         self,
         base_url: str = DELTA_BASE_URL,
@@ -179,6 +185,7 @@ class DeltaDataClient:
         timeframe: str,
         total_candles: int = WARMUP_CANDLES + BACKTEST_CANDLES,
     ) -> pd.DataFrame:
+        """Paginates backwards from current UTC time using Delta's valid resolution syntax."""
         api_resolution = RESOLUTION_MAP.get(timeframe)
         tf_seconds = TF_SECONDS.get(timeframe)
         if not api_resolution or not tf_seconds:
@@ -228,6 +235,10 @@ def compute_supertrend(
     period: int = SUPERTREND_PERIOD,
     multiplier: float = SUPERTREND_MULTIPLIER,
 ) -> pd.DataFrame:
+    """
+    Computes Supertrend(period, multiplier) using Wilder's RMA ATR and
+    ratcheted upper/lower bands.
+    """
     out = df.copy().reset_index(drop=True)
     high = out["high"].astype(float)
     low = out["low"].astype(float)
@@ -252,7 +263,7 @@ def compute_supertrend(
     n = len(out)
     final_upper = np.full(n, np.nan, dtype=float)
     final_lower = np.full(n, np.nan, dtype=float)
-    direction = np.zeros(n, dtype=int)
+    direction = np.zeros(n, dtype=int)  # 1 = bullish, -1 = bearish
     st_line = np.full(n, np.nan, dtype=float)
 
     start = period
@@ -293,6 +304,7 @@ def compute_supertrend(
     return out
 
 
+# Filter signature: (prev_o, prev_c, curr_o, curr_c, curr_h, curr_l) -> bool
 EngulfingFilter = Callable[[float, float, float, float, float, float], bool]
 
 
@@ -323,12 +335,57 @@ def _filter_meaningful_move(
 
 
 def get_active_filters() -> List[Tuple[str, EngulfingFilter]]:
-    filters: List[Tuple[str, EngulfingFilter]] = [
-          #("strong_body", _filter_strong_body),
-          #("clear_dominance", _filter_clear_dominance),
-          ("meaningful_move", _filter_meaningful_move),
+    """Comment/uncomment any engulfing filter line below to A/B test."""
+    return [
+        # ("strong_body", _filter_strong_body),
+        # ("clear_dominance", _filter_clear_dominance),
+        # ("meaningful_move", _filter_meaningful_move),
     ]
-    return filters
+
+
+# Exit rule signature: (open_curr, high_curr, low_curr, close_curr, open_prev, high_prev, low_prev, close_prev) -> bool
+ExitRule = Callable[[float, float, float, float, float, float, float, float], bool]
+
+
+def _exit_bull_close_lt_prev_close(
+    o_c: float, h_c: float, l_c: float, c_c: float, o_p: float, h_p: float, l_p: float, c_p: float
+) -> bool:
+    return c_c < c_p
+
+
+def _exit_bull_high_lt_prev_high(
+    o_c: float, h_c: float, l_c: float, c_c: float, o_p: float, h_p: float, l_p: float, c_p: float
+) -> bool:
+    return h_c < h_p
+
+
+def _exit_bear_close_gt_prev_close(
+    o_c: float, h_c: float, l_c: float, c_c: float, o_p: float, h_p: float, l_p: float, c_p: float
+) -> bool:
+    return c_c > c_p
+
+
+def _exit_bear_low_gt_prev_low(
+    o_c: float, h_c: float, l_c: float, c_c: float, o_p: float, h_p: float, l_p: float, c_p: float
+) -> bool:
+    return l_c > l_p
+
+
+def get_active_exit_rules() -> Dict[str, List[Tuple[str, ExitRule]]]:
+    """
+    Comment/uncomment any exit rule below to compare close vs. high/low exits.
+    Within each side, active rules are combined with OR (any match exits).
+    """
+    return {
+        "BULLISH_ENGULFING": [
+            #("close_lt_prev_close", _exit_bull_close_lt_prev_close),
+            ("high_lt_prev_high", _exit_bull_high_lt_prev_high),
+        ],
+        "BEARISH_ENGULFING": [
+            #("close_gt_prev_close", _exit_bear_close_gt_prev_close),
+            ("low_gt_prev_low", _exit_bear_low_gt_prev_low),
+        ],
+    }
 
 
 def detect_engulfing(
@@ -380,6 +437,18 @@ def detect_engulfing(
     return pattern
 
 
+def evaluate_exit(
+    trend: str,
+    bar: Tuple[float, float, float, float, float, float, float, float],
+    exit_rules: Dict[str, List[Tuple[str, ExitRule]]],
+) -> Optional[str]:
+    triggered: List[str] = []
+    for name, rule_fn in exit_rules.get(trend, []):
+        if rule_fn(*bar):
+            triggered.append(name)
+    return "|".join(triggered) if triggered else None
+
+
 def backtest_coin_timeframe(
     coin: str,
     symbol: str,
@@ -387,11 +456,13 @@ def backtest_coin_timeframe(
     df: pd.DataFrame,
     capital_inr: float = CAPITAL_PER_TRADE_INR,
     active_filters: Optional[List[Tuple[str, EngulfingFilter]]] = None,
+    exit_rules: Optional[Dict[str, List[Tuple[str, ExitRule]]]] = None,
 ) -> List[TradeRecord]:
     min_needed = SUPERTREND_PERIOD + WARMUP_CANDLES + 2
     if df.empty or len(df) < min_needed:
         return []
 
+    rules = exit_rules if exit_rules is not None else get_active_exit_rules()
     data = compute_supertrend(df, SUPERTREND_PERIOD, SUPERTREND_MULTIPLIER)
     trades: List[TradeRecord] = []
 
@@ -399,27 +470,35 @@ def backtest_coin_timeframe(
     start_eval_idx = max(WARMUP_CANDLES, SUPERTREND_PERIOD + 1)
 
     for i in range(start_eval_idx, len(data)):
-        close_curr = float(data["close"].iloc[i])
-        close_prev = float(data["close"].iloc[i - 1])
+        o_c = float(data["open"].iloc[i])
+        h_c = float(data["high"].iloc[i])
+        l_c = float(data["low"].iloc[i])
+        c_c = float(data["close"].iloc[i])
+
+        o_p = float(data["open"].iloc[i - 1])
+        h_p = float(data["high"].iloc[i - 1])
+        l_p = float(data["low"].iloc[i - 1])
+        c_p = float(data["close"].iloc[i - 1])
+
         st_curr = data["supertrend"].iloc[i]
         ts_str = data["timestamp_ist"].iloc[i].strftime("%Y-%m-%d %H:%M IST")
 
-        if np.isnan(st_curr) or close_curr <= 0:
+        if np.isnan(st_curr) or c_c <= 0:
             continue
 
         if in_position is None:
             pattern = detect_engulfing(data, i, active_filters=active_filters)
-            if pattern == "BULLISH_ENGULFING" and close_curr > float(st_curr):
+            if pattern == "BULLISH_ENGULFING" and c_c > float(st_curr):
                 in_position = {
                     "trend": "BULLISH_ENGULFING",
                     "entry_time": ts_str,
-                    "entry_price": close_curr,
+                    "entry_price": c_c,
                 }
-            elif pattern == "BEARISH_ENGULFING" and close_curr < float(st_curr):
+            elif pattern == "BEARISH_ENGULFING" and c_c < float(st_curr):
                 in_position = {
                     "trend": "BEARISH_ENGULFING",
                     "entry_time": ts_str,
-                    "entry_price": close_curr,
+                    "entry_price": c_c,
                 }
         else:
             trend = str(in_position["trend"])
@@ -428,15 +507,13 @@ def backtest_coin_timeframe(
                 in_position = None
                 continue
 
-            should_exit = (
-                (trend == "BULLISH_ENGULFING" and close_curr < close_prev)
-                or (trend == "BEARISH_ENGULFING" and close_curr > close_prev)
-            )
-            if should_exit:
+            bar = (o_c, h_c, l_c, c_c, o_p, h_p, l_p, c_p)
+            exit_reason = evaluate_exit(trend, bar, rules)
+            if exit_reason:
                 if trend == "BULLISH_ENGULFING":
-                    pnl_pct = ((close_curr - entry_price) / entry_price) * 100.0
+                    pnl_pct = ((c_c - entry_price) / entry_price) * 100.0
                 else:
-                    pnl_pct = ((entry_price - close_curr) / entry_price) * 100.0
+                    pnl_pct = ((entry_price - c_c) / entry_price) * 100.0
 
                 pnl_inr = capital_inr * (pnl_pct / 100.0)
                 trades.append(
@@ -448,7 +525,8 @@ def backtest_coin_timeframe(
                         entry_time=str(in_position["entry_time"]),
                         exit_time=ts_str,
                         entry_price=entry_price,
-                        exit_price=close_curr,
+                        exit_price=c_c,
+                        exit_reason=exit_reason,
                         pnl_pct=round(pnl_pct, 2),
                         pnl_inr=round(pnl_inr, 2),
                     )
@@ -461,14 +539,18 @@ def backtest_coin_timeframe(
 def print_tables_by_coin_and_timeframe(
     results: Dict[str, Dict[str, List[TradeRecord]]],
     active_filter_names: List[str],
+    exit_rules: Dict[str, List[Tuple[str, ExitRule]]],
 ) -> None:
     filter_label = ", ".join(active_filter_names) if active_filter_names else "NONE (baseline)"
+    bull_rules = ", ".join(n for n, _ in exit_rules.get("BULLISH_ENGULFING", [])) or "NONE"
+    bear_rules = ", ".join(n for n, _ in exit_rules.get("BEARISH_ENGULFING", [])) or "NONE"
     print(f"\nACTIVE ENGULFING FILTERS: {filter_label}")
+    print(f"ACTIVE EXIT RULES -> BULL: [{bull_rules}] | BEAR: [{bear_rules}]")
 
     for coin, tf_map in results.items():
-        print(f"\n{'=' * 96}")
+        print(f"\n{'=' * 112}")
         print(f"COIN: {coin}")
-        print(f"{'=' * 96}")
+        print(f"{'=' * 112}")
 
         rows: List[Dict[str, object]] = []
         for tf in TIMEFRAMES:
@@ -481,6 +563,7 @@ def print_tables_by_coin_and_timeframe(
                         "trend": tr.trend,
                         "entry_time": tr.entry_time,
                         "exit_time": tr.exit_time,
+                        "exit_rule": tr.exit_reason,
                         "pnl_%": f"{tr.pnl_pct:+.2f}%",
                         "pnl_inr": f"{tr.pnl_inr:+,.2f}",
                     }
@@ -529,7 +612,7 @@ def print_tables_by_coin_and_timeframe(
             }
         )
 
-        print(f"{'-' * 96}")
+        print(f"{'-' * 112}")
         print(f"SUMMARY BY TIMEFRAME ({coin}):")
         print(pd.DataFrame(summary_rows).to_string(index=False))
 
@@ -538,6 +621,7 @@ def run_backtest() -> None:
     try:
         active_filters = get_active_filters()
         active_filter_names = [name for name, _ in active_filters]
+        exit_rules = get_active_exit_rules()
 
         client = DeltaDataClient()
         active_symbols = client.get_active_perpetual_symbols()
@@ -568,13 +652,14 @@ def run_backtest() -> None:
                         df=df,
                         capital_inr=CAPITAL_PER_TRADE_INR,
                         active_filters=active_filters,
+                        exit_rules=exit_rules,
                     )
                     all_results[coin][tf] = trades
                 except Exception as exc:
                     print(f"[ERROR] {coin} ({matched_symbol}) {tf} failed: {exc}")
                     all_results[coin][tf] = []
 
-        print_tables_by_coin_and_timeframe(all_results, active_filter_names)
+        print_tables_by_coin_and_timeframe(all_results, active_filter_names, exit_rules)
     except Exception as exc:
         print(f"[FATAL] Backtest run aborted safely: {exc}")
 
