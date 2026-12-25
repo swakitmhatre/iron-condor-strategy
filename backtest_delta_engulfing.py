@@ -356,7 +356,7 @@ def _filter_meaningful_move(
 ) -> bool:
     if curr_o <= 0:
         return False
-    return (abs(curr_c - curr_o) / curr_o) > 0.005
+    return (abs(curr_c - curr_o) / curr_o) > 0.004
 
 
 def get_active_filters() -> List[Tuple[str, EngulfingFilter]]:
