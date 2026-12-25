@@ -26,11 +26,11 @@ TF_SECONDS: Dict[str, int] = {
     "60m": 3600,
 }
 
-LOOKBACK_DAYS = 120
+LOOKBACK_DAYS = 180
 WARMUP_CANDLES = 300
 CHUNK_CANDLES = 450
-MAX_PAGINATION_PAGES = 35
-REQUEST_SLEEP_SEC = 0.35
+MAX_PAGINATION_PAGES = 45
+REQUEST_SLEEP_SEC = 0.50
 
 CAPITAL_PER_TRADE_INR = 100_000.0
 SUPERTREND_PERIOD = 10
@@ -70,8 +70,8 @@ def get_active_timeframes() -> Tuple[str, ...]:
     """Comment/uncomment any timeframe below to include or exclude it from backtesting."""
     selected_tfs: List[str] = [
         #"5m",
-        "15m",
-        "30m",
+        #"15m",
+        #"30m",
         "60m",
     ]
     return tuple(tf for tf in selected_tfs if tf in RESOLUTION_MAP and tf in TF_SECONDS)
