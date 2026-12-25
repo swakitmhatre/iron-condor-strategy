@@ -30,7 +30,7 @@ TF_SECONDS: Dict[str, int] = {
     "4h": 14400,
 }
 
-LOOKBACK_DAYS = 180
+LOOKBACK_DAYS = 360
 EMA_PERIOD = 200
 SUPERTREND_PERIOD = 10
 SUPERTREND_MULTIPLIER = 2.0
@@ -59,11 +59,11 @@ SYMBOL_CANDIDATES: Dict[str, List[str]] = {
 def get_active_symbol_candidates() -> Dict[str, List[str]]:
     """Comment/uncomment any coin below to include or exclude it from backtesting."""
     selected_coins: List[str] = [
-        #"SOL",
+        "SOL",
         # "HYPE",
         # "WLD",
-        # "ZCASH",
-        # "SUI",
+         "ZCASH",
+         "SUI",
         # "PEPE",
         #"XRP",
         "BTC",
