@@ -17,6 +17,8 @@ RESOLUTION_MAP: Dict[str, str] = {
     "15m": "15m",
     "30m": "30m",
     "60m": "1h",
+    "2h": "2h",
+    "4h": "4h",
 }
 
 TF_SECONDS: Dict[str, int] = {
@@ -24,13 +26,15 @@ TF_SECONDS: Dict[str, int] = {
     "15m": 900,
     "30m": 1800,
     "60m": 3600,
+    "2h": 7200,
+    "4h": 14400,
 }
 
 LOOKBACK_DAYS = 360
 WARMUP_CANDLES = 300
 CHUNK_CANDLES = 450
 MAX_PAGINATION_PAGES = 45
-REQUEST_SLEEP_SEC = 0.50
+REQUEST_SLEEP_SEC = 0.35
 
 CAPITAL_PER_TRADE_INR = 100_000.0
 SUPERTREND_PERIOD = 10
@@ -53,15 +57,15 @@ SYMBOL_CANDIDATES: Dict[str, List[str]] = {
 def get_active_symbol_candidates() -> Dict[str, List[str]]:
     """Comment/uncomment any coin below to include or exclude it from scanning."""
     selected_coins: List[str] = [
-        #"SOL",
-        #"HYPE",
-        #"WLD",
-        #"ZCASH",
-        "SUI",
-        #"PEPE",
-        #"XRP",
+        "SOL",
+        # "HYPE",
+        # "WLD",
+        # "ZCASH",
+        # "SUI",
+        # "PEPE",
+        "XRP",
         "BTC",
-        #"ETH",
+        "ETH",
     ]
     return {coin: SYMBOL_CANDIDATES[coin] for coin in selected_coins if coin in SYMBOL_CANDIDATES}
 
@@ -69,10 +73,12 @@ def get_active_symbol_candidates() -> Dict[str, List[str]]:
 def get_active_timeframes() -> Tuple[str, ...]:
     """Comment/uncomment any timeframe below to include or exclude it from backtesting."""
     selected_tfs: List[str] = [
-        #"5m",
-        #"15m",
+        # "5m",
+        # "15m",
         "30m",
         "60m",
+        "2h",
+        "4h",
     ]
     return tuple(tf for tf in selected_tfs if tf in RESOLUTION_MAP and tf in TF_SECONDS)
 
@@ -227,11 +233,21 @@ class DeltaDataClient:
         end_ts = now_ts
         start_ts = max(fetch_start_ts, end_ts - chunk_span)
 
+        total_needed = ((days * 24 * 3600) // tf_seconds) + warmup_candles
+        max_pages = max(MAX_PAGINATION_PAGES, (total_needed // CHUNK_CANDLES) + 8)
+
         chunks: List[pd.DataFrame] = []
-        for _ in range(MAX_PAGINATION_PAGES):
+        empty_streak = 0
+
+        for _ in range(max_pages):
             df_chunk = self.fetch_candles_chunk(symbol, api_resolution, start_ts, end_ts)
             if not df_chunk.empty:
                 chunks.append(df_chunk)
+                empty_streak = 0
+            else:
+                empty_streak += 1
+                if empty_streak >= 3:
+                    break
 
             if start_ts <= fetch_start_ts:
                 break
@@ -356,15 +372,15 @@ def _filter_meaningful_move(
 ) -> bool:
     if curr_o <= 0:
         return False
-    return (abs(curr_c - curr_o) / curr_o) > 0.007
+    return (abs(curr_c - curr_o) / curr_o) > 0.005
 
 
 def get_active_filters() -> List[Tuple[str, EngulfingFilter]]:
     """Comment/uncomment any engulfing filter line below to A/B test."""
     return [
-         ("strong_body", _filter_strong_body),
-         ("clear_dominance", _filter_clear_dominance),
-         ("meaningful_move", _filter_meaningful_move),
+        # ("strong_body", _filter_strong_body),
+        # ("clear_dominance", _filter_clear_dominance),
+        # ("meaningful_move", _filter_meaningful_move),
     ]
 
 
@@ -435,14 +451,14 @@ def get_active_exit_rules() -> Dict[str, List[Tuple[str, ExitRule]]]:
     """
     return {
         "BULLISH_ENGULFING": [
-            #("close_lt_prev_close", _exit_bull_close_lt_prev_close),
-            ("high_lt_prev_high", _exit_bull_high_lt_prev_high),
-            #("supertrend_bearish_flip", _exit_bull_supertrend_flip),
+            ("close_lt_prev_close", _exit_bull_close_lt_prev_close),
+            # ("high_lt_prev_high", _exit_bull_high_lt_prev_high),
+            # ("supertrend_bearish_flip", _exit_bull_supertrend_flip),
         ],
         "BEARISH_ENGULFING": [
-            #("close_gt_prev_close", _exit_bear_close_gt_prev_close),
-            ("low_gt_prev_low", _exit_bear_low_gt_prev_low),
-            #("supertrend_bullish_flip", _exit_bear_supertrend_flip),
+            ("close_gt_prev_close", _exit_bear_close_gt_prev_close),
+            # ("low_gt_prev_low", _exit_bear_low_gt_prev_low),
+            # ("supertrend_bullish_flip", _exit_bear_supertrend_flip),
         ],
     }
 
@@ -642,7 +658,7 @@ def print_tables_by_coin_and_timeframe(
             table_df = pd.DataFrame(rows)
             table_df["tf_order"] = table_df["timeframe"].map({tf: idx for idx, tf in enumerate(timeframes)})
             table_df = table_df.sort_values(["tf_order", "entry_time"]).drop(columns=["tf_order"])
-            #print(table_df.to_string(index=False))
+            print(table_df.to_string(index=False))
 
         summary_rows: List[Dict[str, object]] = []
         grand_trades = 0
@@ -657,7 +673,7 @@ def print_tables_by_coin_and_timeframe(
 
             grand_trades += tf_count
             grand_pnl_pct += tf_pnl_pct
-            grand_pnl_inr += tf_pnl_inr
+            grand_pnl_inr += tf_inr = tf_pnl_inr
 
             summary_rows.append(
                 {
