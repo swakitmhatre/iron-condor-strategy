@@ -336,7 +336,7 @@ def passes_volatility_filter(
 
     if np.isnan(atr) or atr <= 0:
         return False
-    return (abs_hist / atr) > 1.0
+    return (abs_hist / atr) > 0.7
 
 
 def check_bearish_macd_conditions(df: pd.DataFrame, idx: int, timeframe: str) -> List[str]:
