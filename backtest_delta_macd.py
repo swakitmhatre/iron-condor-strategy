@@ -61,13 +61,13 @@ SYMBOL_CANDIDATES: Dict[str, List[str]] = {
 def get_active_symbol_candidates() -> Dict[str, List[str]]:
     """Comment/uncomment any coin below to include or exclude it from scanning."""
     selected_coins: List[str] = [
-        "SOL",
-        "HYPE",
-        "WLD",
-        "ZCASH",
-        "SUI",
-        "PEPE",
-        "XRP",
+       # "SOL",
+       # "HYPE",
+       # "WLD",
+       # "ZCASH",
+       # "SUI",
+       # "PEPE",
+       #"XRP",
         "BTC",
         "ETH",
     ]
