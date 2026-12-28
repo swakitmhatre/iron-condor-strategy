@@ -323,7 +323,7 @@ def passes_volatility_filter(
 ) -> bool:
     """
     Modular entry/exit volatility filter:
-      - atr_ratio: (|hist| / ATR(14)) > 1.0
+      - atr_ratio: (|hist| / ATR(14)) > 0.8
       - hist_pct:  (|hist| / close) * 100 > 0.05% for <= 15m, > 0.10% for <= 60m
     """
     abs_hist = abs(hist)
