@@ -43,7 +43,7 @@ ATR_PERIOD = 14
 # Volatility filter mode:
 #   "atr_ratio" -> (|hist| / ATR(14)) > 1.0
 #   "hist_pct"  -> (|hist| / close) * 100 > 0.05% for <= 15m, > 0.10% for <= 60m
-ENTRY_VOL_FILTER_MODE = "atr_ratio"
+ENTRY_VOL_FILTER_MODE = "hist_pct"
 
 SYMBOL_CANDIDATES: Dict[str, List[str]] = {
     "SOL": ["SOLUSD"],
