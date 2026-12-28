@@ -336,7 +336,7 @@ def passes_volatility_filter(
 
     if np.isnan(atr) or atr <= 0:
         return False
-    return (abs_hist / atr) > 0.6
+    return (abs_hist / atr) > 0.8
 
 
 def check_bearish_macd_conditions(df: pd.DataFrame, idx: int, timeframe: str) -> List[str]:
@@ -503,7 +503,7 @@ def print_coin_tables(
             df_trades = pd.DataFrame(rows)
             df_trades["_order"] = df_trades["timeframe"].map(tf_order)
             df_trades = df_trades.sort_values(["_order", "entry_time"]).drop(columns=["_order"])
-            print(df_trades.to_string(index=False))
+            #print(df_trades.to_string(index=False))
 
         summary_rows: List[Dict[str, object]] = []
         total_trades = 0
