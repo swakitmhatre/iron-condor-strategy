@@ -57,12 +57,12 @@ def get_active_symbol_candidates() -> Dict[str, List[str]]:
         #"SOL",
         # "HYPE",
         # "WLD",
-        # "ZCASH",
+         "ZCASH",
          "SUI",
         # "PEPE",
         #"XRP",
         "BTC",
-        "ETH",
+        #"ETH",
     ]
     return {coin: SYMBOL_CANDIDATES[coin] for coin in selected_coins if coin in SYMBOL_CANDIDATES}
 
