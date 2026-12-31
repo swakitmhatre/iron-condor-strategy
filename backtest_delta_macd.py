@@ -331,7 +331,7 @@ def passes_volatility_filter(
         if close_price <= 0:
             return False
         hist_pct = (abs_hist / close_price) * 100.0
-        threshold = 0.05 if TF_SECONDS.get(timeframe, 3600) <= 900 else 0.10
+        threshold = 0.04 if TF_SECONDS.get(timeframe, 3600) <= 900 else 0.08
         return hist_pct > threshold
 
     if np.isnan(atr) or atr <= 0:
@@ -503,7 +503,7 @@ def print_coin_tables(
             df_trades = pd.DataFrame(rows)
             df_trades["_order"] = df_trades["timeframe"].map(tf_order)
             df_trades = df_trades.sort_values(["_order", "entry_time"]).drop(columns=["_order"])
-            print(df_trades.to_string(index=False))
+            #print(df_trades.to_string(index=False))
 
         summary_rows: List[Dict[str, object]] = []
         total_trades = 0
