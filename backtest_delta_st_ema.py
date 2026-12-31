@@ -98,6 +98,7 @@ class TradeRecord:
     exit_reason: str
     pnl_pct: float
     pnl_inr: float
+    hold_hours: float
 
 
 class DeltaDataClient:
@@ -439,6 +440,7 @@ def backtest_coin_timeframe(
         st_curr = float(data["supertrend"].iloc[i])
         ema_curr = float(data["ema_200"].iloc[i])
         st_dir = int(data["st_dir"].iloc[i])
+        ts_val = int(data["ts"].iloc[i])
         ts_str = data["timestamp_ist"].iloc[i].strftime("%Y-%m-%d %H:%M IST")
 
         if np.isnan(st_curr) or np.isnan(ema_curr) or close_curr <= 0:
@@ -461,12 +463,14 @@ def backtest_coin_timeframe(
                 in_position = {
                     "trend": "BULLISH_ST_EMA",
                     "entry_time": ts_str,
+                    "entry_ts": ts_val,
                     "entry_price": close_curr,
                 }
             elif bear_ok and not bull_ok:
                 in_position = {
                     "trend": "BEARISH_ST_EMA",
                     "entry_time": ts_str,
+                    "entry_ts": ts_val,
                     "entry_price": close_curr,
                 }
         else:
@@ -482,6 +486,7 @@ def backtest_coin_timeframe(
                     pnl_pct = ((entry_price - close_curr) / entry_price) * 100.0
 
                 pnl_inr = capital_inr * (pnl_pct / 100.0)
+                hold_hours = (ts_val - int(in_position["entry_ts"])) / 3600.0
                 trades.append(
                     TradeRecord(
                         coin=coin,
@@ -495,6 +500,7 @@ def backtest_coin_timeframe(
                         exit_reason=exit_reason,
                         pnl_pct=round(pnl_pct, 2),
                         pnl_inr=round(pnl_inr, 2),
+                        hold_hours=round(hold_hours, 2),
                     )
                 )
                 in_position = None
@@ -527,6 +533,7 @@ def print_tables_by_coin_and_timeframe(
                         "entry_time": tr.entry_time,
                         "exit_time": tr.exit_time,
                         "exit_reason": tr.exit_reason,
+                        "hold_hrs": f"{tr.hold_hours:.2f}",
                         "pnl_%": f"{tr.pnl_pct:+.2f}%",
                         "pnl_inr": f"{tr.pnl_inr:+,.2f}",
                     }
@@ -544,20 +551,24 @@ def print_tables_by_coin_and_timeframe(
         total_trades = 0
         total_pnl_pct = 0.0
         total_pnl_inr = 0.0
+        total_hold_hours = 0.0
 
         for tf in timeframes:
             tf_trades = tf_map.get(tf) or []
             tf_count = len(tf_trades)
             tf_pct = sum(float(tr.pnl_pct) for tr in tf_trades)
             tf_inr = sum(float(tr.pnl_inr) for tr in tf_trades)
+            tf_hold_hours = sum(float(tr.hold_hours) for tr in tf_trades)
             total_trades += tf_count
             total_pnl_pct += tf_pct
             total_pnl_inr += tf_inr
+            total_hold_hours += tf_hold_hours
             summary_rows.append(
                 {
                     "coin": coin,
                     "timeframe": tf,
                     "total_trades": tf_count,
+                    "trading_hours": f"{tf_hold_hours:.2f}",
                     "total_pnl_%": f"{tf_pct:+.2f}%",
                     "total_pnl_inr": f"{tf_inr:+,.2f}",
                 }
@@ -568,6 +579,7 @@ def print_tables_by_coin_and_timeframe(
                 "coin": coin,
                 "timeframe": "ALL",
                 "total_trades": total_trades,
+                "trading_hours": f"{total_hold_hours:.2f}",
                 "total_pnl_%": f"{total_pnl_pct:+.2f}%",
                 "total_pnl_inr": f"{total_pnl_inr:+,.2f}",
             }
